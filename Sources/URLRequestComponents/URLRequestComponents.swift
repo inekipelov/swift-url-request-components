@@ -1,15 +1,15 @@
 import Foundation
 
-public struct URLRequestComponents: Hashable {
-    let method: HTTPMethod
-    let scheme: URLScheme
-    let host: String
-    let path: String
-    let queryItems: [URLQueryItem]
-    let headers: [HTTPHeader]
-    let body: HTTPBody
-    let timeout: TimeInterval
-    let cachePolicy: URLRequest.CachePolicy
+public struct URLRequestComponents: Hashable, Sendable {
+    public let method: HTTPMethod
+    public let scheme: URLScheme
+    public let host: String
+    public let path: String
+    public let queryItems: [URLQueryItem]
+    public let headers: [HTTPHeader]
+    public let body: HTTPBody
+    public let timeout: TimeInterval
+    public let cachePolicy: URLRequest.CachePolicy
 
     public init(
         method: HTTPMethod,
@@ -98,7 +98,7 @@ public extension URLRequestComponents {
         }
 
         if method.allowsBody {
-            if let body = try body.asData() {
+            if let body = body.asData() {
                 request.httpBody = body
             }
 
@@ -124,7 +124,7 @@ public extension URLRequestComponents {
             components.append("-H '\(header.key): \(header.value)'")
         }
         if method.allowsBody,
-           let bodyData = try? body.asData(),
+           let bodyData = body.asData(),
            let bodyString = String(data: bodyData, encoding: .utf8) {
             components.append("-d '\(bodyString)'")
         }

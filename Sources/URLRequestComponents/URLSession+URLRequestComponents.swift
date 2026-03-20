@@ -26,26 +26,10 @@ public extension URLSession {
         return (data, http)
     }
 
+    @available(iOS 15, macOS 12, tvOS 15, watchOS 8, visionOS 1, *)
     func download(request: URLRequestComponents) async throws -> (URL, HTTPURLResponse) {
         let request = try request.asURLRequest()
-        let (url, response) = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<(URL, URLResponse), Error>) in
-            let task = downloadTask(with: request) { url, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-
-                guard let url, let response else {
-                    continuation.resume(throwing: URLError(.unknown))
-                    return
-                }
-
-                continuation.resume(returning: (url, response))
-            }
-
-            task.resume()
-        }
+        let (url, response) = try await download(for: request)
 
         guard let http = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)

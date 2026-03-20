@@ -6,13 +6,15 @@ import Testing
 struct URLSessionURLRequestComponentsTests {
     @Test
     func dataRequestReturnsHTTPResponseAndCapturedRequest() async throws {
-        let session = makeSession()
+        let session = await makeSession()
         let expectedData = Data("response".utf8)
 
-        MockURLProtocol.handler = { request in
-            MockURLProtocol.lastRequest = request
-            let response = try httpResponse(for: request, statusCode: 200, headers: ["X-Trace": "abc"])
-            return .data(expectedData, response)
+        await MockURLProtocol.store.configure { request in
+            .http(
+                statusCode: 200,
+                headers: ["X-Trace": "abc"],
+                data: expectedData
+            )
         }
 
         let components = URLRequestComponents(
@@ -23,22 +25,21 @@ struct URLSessionURLRequestComponentsTests {
         )
 
         let (data, response) = try await session.data(request: components)
+        let observedRequest = await MockURLProtocol.store.lastRequest
 
         #expect(data == expectedData)
         #expect(response.statusCode == 200)
-        #expect(MockURLProtocol.lastRequest?.httpMethod == "GET")
-        #expect(MockURLProtocol.lastRequest?.httpBody == nil)
+        #expect(observedRequest?.httpMethod == "GET")
+        #expect(observedRequest?.httpBody == nil)
     }
 
     @Test
     func uploadRequestMovesBodyIntoUploadPayload() async throws {
-        let session = makeSession()
+        let session = await makeSession()
         let payload = Data("payload".utf8)
 
-        MockURLProtocol.handler = { request in
-            MockURLProtocol.lastRequest = request
-            let response = try httpResponse(for: request, statusCode: 201)
-            return .data(payload, response)
+        await MockURLProtocol.store.configure { _ in
+            .http(statusCode: 201, headers: nil, data: payload)
         }
 
         let components = URLRequestComponents(
@@ -50,24 +51,24 @@ struct URLSessionURLRequestComponentsTests {
         )
 
         let (data, response) = try await session.upload(request: components)
+        let observedRequest = await MockURLProtocol.store.lastRequest
+        let observedBody = await MockURLProtocol.store.lastBody
 
         #expect(data == payload)
         #expect(response.statusCode == 201)
-        #expect(MockURLProtocol.lastRequest?.httpMethod == "POST")
-        #expect(MockURLProtocol.lastRequest?.httpBody == nil)
-        #expect(MockURLProtocol.lastBody == payload)
-        #expect(MockURLProtocol.lastRequest?.value(forHTTPHeaderField: "Content-Type") == nil)
+        #expect(observedRequest?.httpMethod == "POST")
+        #expect(observedRequest?.httpBody == nil)
+        #expect(observedBody == payload)
+        #expect(observedRequest?.value(forHTTPHeaderField: "Content-Type") == nil)
     }
 
     @Test
     func downloadRequestReturnsFileURLAndHTTPResponse() async throws {
-        let session = makeSession()
+        let session = await makeSession()
         let expectedData = Data("download".utf8)
 
-        MockURLProtocol.handler = { request in
-            MockURLProtocol.lastRequest = request
-            let response = try httpResponse(for: request, statusCode: 202)
-            return .download(expectedData, response)
+        await MockURLProtocol.store.configure { _ in
+            .http(statusCode: 202, headers: nil, data: expectedData)
         }
 
         let components = URLRequestComponents(
@@ -79,10 +80,11 @@ struct URLSessionURLRequestComponentsTests {
 
         let (url, response) = try await session.download(request: components)
         let data = try Data(contentsOf: url)
+        let observedRequest = await MockURLProtocol.store.lastRequest
 
         #expect(data == expectedData)
         #expect(response.statusCode == 202)
-        #expect(MockURLProtocol.lastRequest?.httpMethod == "GET")
+        #expect(observedRequest?.httpMethod == "GET")
     }
 
     @Test(arguments: [
@@ -91,15 +93,10 @@ struct URLSessionURLRequestComponentsTests {
         "download"
     ])
     func nonHTTPResponsesThrowBadServerResponse(_ call: String) async throws {
-        let session = makeSession()
+        let session = await makeSession()
 
-        MockURLProtocol.handler = { request in
-            MockURLProtocol.lastRequest = request
-            guard let url = request.url else {
-                throw URLError(.badURL)
-            }
-            let response = URLResponse(url: url, mimeType: "text/plain", expectedContentLength: 0, textEncodingName: nil)
-            return .data(Data(), response)
+        await MockURLProtocol.store.configure { _ in
+            .nonHTTP(data: Data())
         }
 
         let components = URLRequestComponents(
@@ -124,8 +121,38 @@ struct URLSessionURLRequestComponentsTests {
         }
     }
 
-    private func makeSession() -> URLSession {
-        MockURLProtocol.reset()
+    @Test
+    func cancellingDownloadCancelsUnderlyingURLSessionTask() async throws {
+        let session = await makeSession()
+
+        await MockURLProtocol.store.configure { _ in
+            .hanging
+        }
+
+        let components = URLRequestComponents(
+            method: .get,
+            scheme: .https,
+            host: "api.example.com",
+            path: "/cancel-download"
+        )
+
+        let task = Task {
+            try await session.download(request: components)
+        }
+
+        try await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+
+        await #expect(throws: URLError.self) {
+            _ = try await task.value
+        }
+
+        let stopLoadingCallCount = await MockURLProtocol.store.stopLoadingCallCount
+        #expect(stopLoadingCallCount == 1)
+    }
+
+    private func makeSession() async -> URLSession {
+        await MockURLProtocol.store.reset()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MockURLProtocol.self]
         return URLSession(configuration: configuration)
@@ -133,9 +160,9 @@ struct URLSessionURLRequestComponentsTests {
 }
 
 private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var handler: (@Sendable (URLRequest) throws -> Response)?
-    nonisolated(unsafe) static var lastRequest: URLRequest?
-    nonisolated(unsafe) static var lastBody: Data?
+    static let store = Store()
+
+    private var loadingTask: Task<Void, Never>?
 
     override class func canInit(with request: URLRequest) -> Bool {
         true
@@ -146,57 +173,122 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
-        do {
-            if let stream = request.httpBodyStream {
-                Self.lastBody = try Data(reading: stream)
-            } else {
-                Self.lastBody = request.httpBody
+        let request = request
+        let client = client
+
+        loadingTask = Task {
+            do {
+                let body = try readBody(from: request)
+                await Self.store.record(request: request, body: body)
+
+                let response = try await Self.store.response(for: request)
+                try Task.checkCancellation()
+
+                switch response {
+                case .http(let statusCode, let headers, let data):
+                    let httpResponse = try httpResponse(
+                        for: request,
+                        statusCode: statusCode,
+                        headers: headers
+                    )
+                    client?.urlProtocol(self, didReceive: httpResponse, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                case .nonHTTP(let data):
+                    guard let url = request.url else {
+                        throw URLError(.badURL)
+                    }
+                    let response = URLResponse(
+                        url: url,
+                        mimeType: "text/plain",
+                        expectedContentLength: data.count,
+                        textEncodingName: nil
+                    )
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                case .error(let error):
+                    throw error
+                case .hanging:
+                    break
+                }
+            } catch is CancellationError {
+                client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+            } catch {
+                client?.urlProtocol(self, didFailWithError: error)
             }
-
-            let response = try Self.handler?(request) ?? .data(
-                Data(),
-                try httpResponse(for: request, statusCode: 200)
-            )
-
-            client?.urlProtocol(self, didReceive: response.urlResponse, cacheStoragePolicy: .notAllowed)
-
-            switch response {
-            case .data(let data, _):
-                client?.urlProtocol(self, didLoad: data)
-                client?.urlProtocolDidFinishLoading(self)
-            case .download(let data, _):
-                let fileURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent(UUID().uuidString)
-                try data.write(to: fileURL)
-                client?.urlProtocol(self, didLoad: data)
-                client?.urlProtocolDidFinishLoading(self)
-            }
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
         }
     }
 
-    override func stopLoading() {}
-
-    static func reset() {
-        handler = nil
-        lastRequest = nil
-        lastBody = nil
+    override func stopLoading() {
+        loadingTask?.cancel()
+        let store = Self.store
+        Task {
+            await store.recordStopLoading()
+        }
     }
 }
 
 private extension MockURLProtocol {
-    enum Response {
-        case data(Data, URLResponse)
-        case download(Data, URLResponse)
+    actor Store {
+        typealias Handler = @Sendable (URLRequest) async throws -> Response
 
-        var urlResponse: URLResponse {
-            switch self {
-            case .data(_, let response), .download(_, let response):
-                response
+        private var handler: Handler = { _ in
+            .http(statusCode: 200, headers: nil, data: Data())
+        }
+
+        private(set) var lastRequest: URLRequest?
+        private(set) var lastBody: Data?
+        private(set) var stopLoadingCallCount = 0
+
+        func configure(_ handler: @escaping Handler) {
+            self.handler = handler
+            lastRequest = nil
+            lastBody = nil
+            stopLoadingCallCount = 0
+        }
+
+        func response(for request: URLRequest) async throws -> Response {
+            try await handler(request)
+        }
+
+        func record(request: URLRequest, body: Data?) {
+            lastRequest = request
+            lastBody = body
+        }
+
+        func recordStopLoading() {
+            stopLoadingCallCount += 1
+        }
+
+        func reset() {
+            handler = { _ in
+                .http(statusCode: 200, headers: nil, data: Data())
             }
+            lastRequest = nil
+            lastBody = nil
+            stopLoadingCallCount = 0
         }
     }
+
+    enum Response: Sendable {
+        case http(statusCode: Int, headers: [String: String]?, data: Data)
+        case nonHTTP(data: Data)
+        case error(URLError)
+        case hanging
+    }
+}
+
+private func readBody(from request: URLRequest) throws -> Data? {
+    if let body = request.httpBody {
+        return body
+    }
+
+    guard let stream = request.httpBodyStream else {
+        return nil
+    }
+
+    return try Data(reading: stream)
 }
 
 private extension Data {

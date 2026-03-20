@@ -19,7 +19,10 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "URLRequestComponents"
+            name: "URLRequestComponents",
+            swiftSettings: [
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault")
+            ]
         ),
         .testTarget(
             name: "URLRequestComponentsTests",

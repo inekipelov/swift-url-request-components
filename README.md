@@ -29,15 +29,20 @@ let components = URLRequestComponents(
         .accept(.json),
         .authorization("Bearer token")
     ],
-    body: .json([
-        "title": "Hello",
-        "body": "World"
-    ])
+    body: try HTTPBody.json(Payload(
+        title: "Hello",
+        body: "World"
+    ))
 )
 
 let request = try components.asURLRequest()
 print(request.url?.absoluteString ?? "")
 // https://api.example.com/v1/messages?locale=en
+
+struct Payload: Encodable, Sendable {
+    let title: String
+    let body: String
+}
 ```
 
 ## Query Helpers

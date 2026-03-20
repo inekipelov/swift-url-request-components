@@ -1,4 +1,4 @@
-public enum URLScheme {
+public enum URLScheme: Sendable {
     case http
     case https
     case custom(String)

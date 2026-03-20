@@ -143,13 +143,13 @@ struct URLRequestComponentsBehaviorTests {
 struct HTTPBodyTests {
     @Test
     func jsonBodyEncodesEncodableValue() throws {
-        struct Payload: Encodable {
+        struct Payload: Encodable, Sendable {
             let id: Int
             let title: String
         }
 
-        let body = HTTPBody.json(Payload(id: 7, title: "Track"))
-        let encoded = try body.asData()
+        let body = try HTTPBody.json(Payload(id: 7, title: "Track"))
+        let encoded = body.asData()
         let data = try #require(encoded)
         let json = try #require(
             JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -167,7 +167,7 @@ struct HTTPBodyTests {
             URLQueryItem(name: "city", value: "A+B")
         )
 
-        let encoded = try body.asData()
+        let encoded = body.asData()
         let data = try #require(encoded)
 
         #expect(String(data: data, encoding: .utf8) == "title=Taylor%20Swift&city=A+B")
@@ -175,26 +175,73 @@ struct HTTPBodyTests {
     }
 
     @Test
-    func plainBodyMatchesExpectedPayload() throws {
-        #expect(try HTTPBody.plain("hello").asData() == "hello".data(using: .utf8))
+    func plainBodyMatchesExpectedPayload() {
+        #expect(HTTPBody.plain("hello").asData() == "hello".data(using: .utf8))
     }
 
     @Test
-    func binaryBodyMatchesExpectedPayload() throws {
-        #expect(try HTTPBody.data(Data([0x01, 0x02])).asData() == Data([0x01, 0x02]))
+    func binaryBodyMatchesExpectedPayload() {
+        #expect(HTTPBody.data(Data([0x01, 0x02])).asData() == Data([0x01, 0x02]))
     }
 
     @Test
-    func emptyBodyProducesNoPayload() throws {
-        #expect(try HTTPBody.empty.asData() == nil)
+    func emptyBodyProducesNoPayload() {
+        #expect(HTTPBody.empty.asData() == nil)
     }
 
     @Test
-    func stringLiteralCreatesPlainBody() throws {
+    func stringLiteralCreatesPlainBody() {
         let body: HTTPBody = "hello"
 
-        #expect(try body.asData() == "hello".data(using: .utf8))
+        #expect(body.asData() == "hello".data(using: .utf8))
         #expect(body.contentType == .contentType(.plain))
+    }
+
+    @Test
+    func dataBodyPreservesCustomContentType() {
+        let body = HTTPBody.data(
+            Data([0xAA, 0xBB]),
+            contentType: .custom("application/octet-stream+custom")
+        )
+
+        #expect(body.asData() == Data([0xAA, 0xBB]))
+        #expect(body.contentType == .contentType(.custom("application/octet-stream+custom")))
+    }
+
+    @Test
+    func invalidJSONFailsDuringBodyCreation() {
+        struct InvalidValue: Encodable, Sendable {
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                try container.encode(Double.infinity)
+            }
+        }
+
+        #expect(throws: Error.self) {
+            _ = try HTTPBody.json(InvalidValue())
+        }
+    }
+
+    @Test
+    func publicAPIIsSendableAcrossAsyncBoundary() async throws {
+        struct Payload: Encodable, Sendable {
+            let value: Int
+        }
+
+        let body = try HTTPBody.json(Payload(value: 1))
+        let components = URLRequestComponents(
+            method: .post,
+            scheme: .https,
+            host: "api.example.com",
+            path: "/sendable",
+            headers: [.accept(.json)],
+            body: body
+        )
+
+        let copied = await Task { components }.value
+
+        #expect(copied.body == body)
+        #expect(copied.method == .post)
     }
 }
 

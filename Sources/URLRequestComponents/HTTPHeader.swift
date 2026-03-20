@@ -1,6 +1,6 @@
 import Foundation
 
-public enum HTTPHeader: Hashable {
+public enum HTTPHeader: Hashable, Sendable {
     case accept(AcceptType)
     case authorization(String)
     case contentType(ContentType)
@@ -79,7 +79,7 @@ extension HTTPHeader: CustomStringConvertible {
 }
 
 public extension HTTPHeader {
-    enum ContentType: Hashable {
+    enum ContentType: Hashable, Sendable {
         case json
         case formURLEncoded
         case multipart(boundary: String)
@@ -138,7 +138,7 @@ extension HTTPHeader.ContentType: CustomStringConvertible {
 }
 
 public extension HTTPHeader {
-    enum AcceptType: Hashable {
+    enum AcceptType: Hashable, Sendable {
         case json
         case html
         case plain
