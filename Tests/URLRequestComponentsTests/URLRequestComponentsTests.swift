@@ -39,7 +39,7 @@ struct URLRequestComponentsBehaviorTests {
     }
 
     @Test
-    func requestAddsBodyAndContentTypeWhenMethodAllowsIt() throws {
+    func requestAddsBodyAndContentTypeForPost() throws {
         let components = URLRequestComponents(
             method: .post,
             scheme: .https,
@@ -72,7 +72,7 @@ struct URLRequestComponentsBehaviorTests {
     }
 
     @Test
-    func requestSkipsBodyForMethodsThatDoNotAllowIt() throws {
+    func requestPreservesBodyForGet() throws {
         let components = URLRequestComponents(
             method: .get,
             scheme: .https,
@@ -83,8 +83,24 @@ struct URLRequestComponentsBehaviorTests {
 
         let request = try components.asURLRequest()
 
-        #expect(request.httpBody == nil)
-        #expect(request.value(forHTTPHeaderField: "Content-Type") == nil)
+        #expect(String(data: try #require(request.httpBody), encoding: .utf8) == "ignored")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "text/plain")
+    }
+
+    @Test
+    func requestPreservesBodyForDelete() throws {
+        let components = URLRequestComponents(
+            method: .delete,
+            scheme: .https,
+            host: "api.example.com",
+            path: "/messages",
+            body: .plain("delete-payload")
+        )
+
+        let request = try components.asURLRequest()
+
+        #expect(String(data: try #require(request.httpBody), encoding: .utf8) == "delete-payload")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "text/plain")
     }
 
     @Test
@@ -122,21 +138,55 @@ struct URLRequestComponentsBehaviorTests {
 
     @Test(arguments: [
         HTTPMethod.get,
+        HTTPMethod.post,
         .delete,
-        .head,
-        .options
+        .put,
+        .patch,
+        .options,
+        .head
     ])
-    func methodsWithoutBodySupportReportFalse(_ method: HTTPMethod) {
-        #expect(method.allowsBody == false)
+    func requestPreservesExplicitHTTPMethod(_ method: HTTPMethod) throws {
+        let components = URLRequestComponents(
+            method: method,
+            scheme: .https,
+            host: "api.example.com",
+            path: "/method"
+        )
+
+        let request = try components.asURLRequest()
+
+        #expect(request.httpMethod == method.rawValue)
     }
 
-    @Test(arguments: [
-        HTTPMethod.post,
-        .put,
-        .patch
-    ])
-    func methodsWithBodySupportReportTrue(_ method: HTTPMethod) {
-        #expect(method.allowsBody == true)
+    @Test
+    func urlSupportsPortAndFragment() {
+        let components = URLRequestComponents(
+            method: .get,
+            scheme: .https,
+            host: "api.example.com",
+            port: 8443,
+            path: "/items",
+            fragment: "details"
+        )
+
+        #expect(components.url?.absoluteString == "https://api.example.com:8443/items#details")
+    }
+
+    @Test
+    func urlSupportsPathQueryPortAndFragmentTogether() {
+        let components = URLRequestComponents(
+            method: .get,
+            scheme: .https,
+            host: "api.example.com",
+            port: 8080,
+            path: "search",
+            fragment: "top",
+            queryItems: [
+                URLQueryItem(name: "q", value: "swift")
+            ]
+        )
+
+        #expect(components.url?.absoluteString == "https://api.example.com:8080/search?q=swift#top")
     }
 }
 
@@ -220,6 +270,55 @@ struct HTTPBodyTests {
         #expect(throws: Error.self) {
             _ = try HTTPBody.json(InvalidValue())
         }
+    }
+
+    @Test
+    func multipartBodyEncodesSingleFormField() throws {
+        let boundary = "boundary-123"
+        let body = HTTPBody.multipart(
+            [
+                .formField(name: "title", value: "Track Finder")
+            ],
+            boundary: boundary
+        )
+
+        let data = try #require(body.asData())
+        let string = try #require(String(data: data, encoding: .utf8))
+
+        #expect(body.contentType == .contentType(.multipart(boundary: boundary)))
+        #expect(string == "--boundary-123\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nTrack Finder\r\n--boundary-123--\r\n")
+    }
+
+    @Test
+    func multipartBodyEncodesFormFieldAndFile() throws {
+        let boundary = "boundary-456"
+        let body = HTTPBody.multipart(
+            [
+                .formField(name: "title", value: "Track Finder"),
+                .file(
+                    name: "file",
+                    filename: "cover.png",
+                    contentType: .custom("image/png"),
+                    data: Data([0x89, 0x50, 0x4E, 0x47])
+                )
+            ],
+            boundary: boundary
+        )
+
+        let data = try #require(body.asData())
+        let expectedPrefix = Data("--boundary-456\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nTrack Finder\r\n--boundary-456\r\nContent-Disposition: form-data; name=\"file\"; filename=\"cover.png\"\r\nContent-Type: image/png\r\n\r\n".utf8)
+        let expectedSuffix = Data("\r\n--boundary-456--\r\n".utf8)
+
+        #expect(data.starts(with: expectedPrefix))
+        #expect(Data(data.suffix(expectedSuffix.count)) == expectedSuffix)
+        #expect(body.contentType == .contentType(.multipart(boundary: boundary)))
+    }
+
+    @Test
+    func multipartBodyUsesProvidedBoundary() {
+        let body = HTTPBody.multipart([], boundary: "custom-boundary")
+
+        #expect(body.contentType == .contentType(.multipart(boundary: "custom-boundary")))
     }
 
     @Test

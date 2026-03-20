@@ -1,10 +1,16 @@
 import Foundation
 
+/// A strongly typed HTTP header field and value pair.
 public enum HTTPHeader: Hashable, Sendable {
+    /// The `Accept` header.
     case accept(AcceptType)
+    /// The `Authorization` header.
     case authorization(String)
+    /// The `Content-Type` header.
     case contentType(ContentType)
+    /// The `User-Agent` header.
     case userAgent(String)
+    /// A custom header field.
     case key(String, value: String)
 
     public static func == (lhs: HTTPHeader, rhs: HTTPHeader) -> Bool {
@@ -14,6 +20,7 @@ public enum HTTPHeader: Hashable, Sendable {
 }
 
 extension HTTPHeader {
+    /// The header field name.
     public var key: String {
         switch self {
         case .accept:
@@ -29,6 +36,7 @@ extension HTTPHeader {
         }
     }
 
+    /// The header field value.
     public var value: String {
         switch self {
         case .accept(let type):
@@ -46,6 +54,7 @@ extension HTTPHeader {
 }
 
 extension HTTPHeader: RawRepresentable {
+    /// Creates a typed header from a raw key/value pair.
     public init?(rawValue: (key: String, value: String)) {
         switch rawValue.key.lowercased() {
         case "accept":
@@ -67,29 +76,39 @@ extension HTTPHeader: RawRepresentable {
         }
     }
 
+    /// The raw key/value representation of the header.
     public var rawValue: (key: String, value: String) {
         (key: key, value: value)
     }
 }
 
 extension HTTPHeader: CustomStringConvertible {
+    /// A `Key: Value` string representation of the header.
     public var description: String {
         "\(key): \(value)"
     }
 }
 
 public extension HTTPHeader {
+    /// Common HTTP content type values.
     enum ContentType: Hashable, Sendable {
+        /// `application/json`
         case json
+        /// `application/x-www-form-urlencoded`
         case formURLEncoded
+        /// `multipart/form-data` with an explicit boundary.
         case multipart(boundary: String)
+        /// `application/xml`
         case xml
+        /// `text/plain`
         case plain
+        /// A custom content type value.
         case custom(String)
     }
 }
 
 extension HTTPHeader.ContentType: RawRepresentable {
+    /// Creates a content type from its raw header value.
     public init?(rawValue: String) {
         let lower = rawValue.lowercased()
         switch lower {
@@ -113,6 +132,7 @@ extension HTTPHeader.ContentType: RawRepresentable {
         }
     }
 
+    /// The raw header value for the content type.
     public var rawValue: String {
         switch self {
         case .json:
@@ -132,22 +152,30 @@ extension HTTPHeader.ContentType: RawRepresentable {
 }
 
 extension HTTPHeader.ContentType: CustomStringConvertible {
+    /// The raw header value for the content type.
     public var description: String {
         rawValue
     }
 }
 
 public extension HTTPHeader {
+    /// Common `Accept` header values.
     enum AcceptType: Hashable, Sendable {
+        /// `application/json`
         case json
+        /// `text/html`
         case html
+        /// `text/plain`
         case plain
+        /// `*/*`
         case any
+        /// A custom accept value.
         case custom(String)
     }
 }
 
 extension HTTPHeader.AcceptType: RawRepresentable {
+    /// Creates an accept type from its raw header value.
     public init?(rawValue: String) {
         switch rawValue.lowercased() {
         case "application/json":
@@ -163,6 +191,7 @@ extension HTTPHeader.AcceptType: RawRepresentable {
         }
     }
 
+    /// The raw header value for the accept type.
     public var rawValue: String {
         switch self {
         case .json:
@@ -180,6 +209,7 @@ extension HTTPHeader.AcceptType: RawRepresentable {
 }
 
 extension HTTPHeader.AcceptType: CustomStringConvertible {
+    /// The raw header value for the accept type.
     public var description: String {
         rawValue
     }
@@ -190,20 +220,26 @@ extension HTTPHeader.AcceptType: ExpressibleByStringLiteral {
     public typealias UnicodeScalarLiteralType = String
     public typealias ExtendedGraphemeClusterLiteralType = String
 
+    /// Creates an accept type from a string literal.
     public init(stringLiteral value: String) {
         self = Self(rawValue: value) ?? .custom(value)
     }
 
+    /// Creates an accept type from a Unicode scalar literal.
     public init(unicodeScalarLiteral value: String) {
         self = Self(rawValue: value) ?? .custom(value)
     }
 
+    /// Creates an accept type from an extended grapheme cluster literal.
     public init(extendedGraphemeClusterLiteral value: String) {
         self = Self(rawValue: value) ?? .custom(value)
     }
 }
 
 public extension Sequence where Element == HTTPHeader {
+    /// A dictionary projection of the header sequence keyed by header name.
+    ///
+    /// When duplicate keys exist, the last value wins.
     var asDictionary: [String: String] {
         Dictionary(map { ($0.key, $0.value) }, uniquingKeysWith: { $1 })
     }

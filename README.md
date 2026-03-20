@@ -21,7 +21,9 @@ let components = URLRequestComponents(
     method: .post,
     scheme: .https,
     host: "api.example.com",
+    port: 8443,
     path: "v1/messages",
+    fragment: "details",
     queryItems: [
         URLQueryItem(name: "locale", value: "en")
     ],
@@ -37,7 +39,7 @@ let components = URLRequestComponents(
 
 let request = try components.asURLRequest()
 print(request.url?.absoluteString ?? "")
-// https://api.example.com/v1/messages?locale=en
+// https://api.example.com:8443/v1/messages?locale=en#details
 
 struct Payload: Encodable, Sendable {
     let title: String
@@ -79,6 +81,36 @@ let request = try URLRequestComponents(
 
 print(request.value(forHTTPHeaderField: "Content-Type") ?? "")
 // application/x-www-form-urlencoded
+```
+
+## Multipart Body
+
+```swift
+import Foundation
+import URLRequestComponents
+
+let body = HTTPBody.multipart(
+    [
+        .formField(name: "title", value: "Track Finder"),
+        .file(
+            name: "cover",
+            filename: "cover.png",
+            contentType: .custom("image/png"),
+            data: imageData
+        )
+    ]
+)
+
+let request = try URLRequestComponents(
+    method: .post,
+    scheme: .https,
+    host: "api.example.com",
+    path: "upload",
+    body: body
+).asURLRequest()
+
+print(request.value(forHTTPHeaderField: "Content-Type") ?? "")
+// multipart/form-data; boundary=...
 ```
 
 ## URLSession Convenience
