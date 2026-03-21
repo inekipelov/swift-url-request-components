@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UniformTypeIdentifiers)
+import UniformTypeIdentifiers
+#endif
 
 /// A typed HTTP body payload that can be attached to a ``URLRequestComponents`` value.
 public struct HTTPBody: Hashable, Sendable {
@@ -155,6 +158,36 @@ public extension HTTPBody {
                 data: data
             )
         }
+
+        /// Creates a multipart file part by eagerly reading a local file URL.
+        public static func file(
+            name: String,
+            fileURL: URL,
+            contentType: HTTPHeader.ContentType? = nil
+        ) throws -> MultipartPart {
+            try file(
+                name: name,
+                fileURL: fileURL,
+                filename: fileURL.lastPathComponent,
+                contentType: contentType
+            )
+        }
+
+        /// Creates a multipart file part by eagerly reading a local file URL and overriding the filename.
+        public static func file(
+            name: String,
+            fileURL: URL,
+            filename: String,
+            contentType: HTTPHeader.ContentType? = nil
+        ) throws -> MultipartPart {
+            let data = try Data(contentsOf: fileURL)
+            return MultipartPart(
+                name: name,
+                filename: filename,
+                contentType: contentType ?? inferredContentType(for: fileURL),
+                data: data
+            )
+        }
     }
 }
 
@@ -162,4 +195,25 @@ private extension String {
     var utf8Data: Data {
         Data(utf8)
     }
+}
+
+private func inferredContentType(for fileURL: URL) -> HTTPHeader.ContentType? {
+#if canImport(UniformTypeIdentifiers)
+    guard #available(iOS 14, macOS 11, tvOS 14, watchOS 7, visionOS 1, *) else {
+        return nil
+    }
+
+    let pathExtension = fileURL.pathExtension
+
+    guard pathExtension.isEmpty == false,
+          let type = UTType(filenameExtension: pathExtension),
+          let mimeType = type.preferredMIMEType
+    else {
+        return nil
+    }
+
+    return HTTPHeader.ContentType(rawValue: mimeType) ?? .custom(mimeType)
+#else
+    nil
+#endif
 }

@@ -322,6 +322,113 @@ struct HTTPBodyTests {
     }
 
     @Test
+    func multipartFilePartReadsDataAndUsesFilenameFromURL() throws {
+        let fileURL = try makeTemporaryFile(
+            named: "cover.png",
+            data: Data([0x89, 0x50, 0x4E, 0x47])
+        )
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let part = try HTTPBody.MultipartPart.file(name: "cover", fileURL: fileURL)
+
+        #expect(part.name == "cover")
+        #expect(part.filename == "cover.png")
+        #expect(part.data == Data([0x89, 0x50, 0x4E, 0x47]))
+        #expect(part.contentType == .custom("image/png"))
+    }
+
+    @Test
+    func multipartFilePartAllowsExplicitFilenameOverride() throws {
+        let fileURL = try makeTemporaryFile(
+            named: "track.json",
+            data: Data("{\"ok\":true}".utf8)
+        )
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let part = try HTTPBody.MultipartPart.file(
+            name: "payload",
+            fileURL: fileURL,
+            filename: "renamed.json"
+        )
+
+        #expect(part.filename == "renamed.json")
+        #expect(part.contentType == .custom("application/json"))
+    }
+
+    @Test
+    func multipartFilePartPrefersExplicitContentTypeOverInferredType() throws {
+        let fileURL = try makeTemporaryFile(
+            named: "cover.png",
+            data: Data([0x89, 0x50, 0x4E, 0x47])
+        )
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let part = try HTTPBody.MultipartPart.file(
+            name: "cover",
+            fileURL: fileURL,
+            contentType: .custom("application/x-custom-image")
+        )
+
+        #expect(part.contentType == .custom("application/x-custom-image"))
+    }
+
+    @Test
+    func multipartFilePartLeavesUnknownExtensionUntyped() throws {
+        let fileURL = try makeTemporaryFile(
+            named: "blob.unknownext",
+            data: Data([0x01, 0x02, 0x03])
+        )
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let part = try HTTPBody.MultipartPart.file(name: "blob", fileURL: fileURL)
+
+        #expect(part.contentType == nil)
+    }
+
+    @Test
+    func multipartFilePartThrowsForMissingFileURL() {
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+
+        #expect(throws: Error.self) {
+            _ = try HTTPBody.MultipartPart.file(name: "missing", fileURL: missingURL)
+        }
+    }
+
+    @Test
+    func multipartFileURLPartProducesSameWirePayloadAsRawDataPart() throws {
+        let boundary = "boundary-file-url"
+        let fileData = Data([0x89, 0x50, 0x4E, 0x47])
+        let fileURL = try makeTemporaryFile(named: "cover.png", data: fileData)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let rawDataBody = HTTPBody.multipart(
+            [
+                .file(
+                    name: "cover",
+                    filename: "cover.png",
+                    contentType: .custom("image/png"),
+                    data: fileData
+                )
+            ],
+            boundary: boundary
+        )
+
+        let fileURLBody = HTTPBody.multipart(
+            [
+                try .file(
+                    name: "cover",
+                    fileURL: fileURL,
+                    contentType: .custom("image/png")
+                )
+            ],
+            boundary: boundary
+        )
+
+        #expect(rawDataBody.asData() == fileURLBody.asData())
+    }
+
+    @Test
     func publicAPIIsSendableAcrossAsyncBoundary() async throws {
         struct Payload: Encodable, Sendable {
             let value: Int
@@ -342,6 +449,16 @@ struct HTTPBodyTests {
         #expect(copied.body == body)
         #expect(copied.method == .post)
     }
+}
+
+private func makeTemporaryFile(named fileName: String, data: Data) throws -> URL {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    let fileURL = directory.appendingPathComponent(fileName)
+    try data.write(to: fileURL)
+    return fileURL
 }
 
 struct HTTPHeaderTests {
