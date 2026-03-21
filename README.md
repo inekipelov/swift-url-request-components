@@ -13,11 +13,18 @@
 
 ## Usage
 
+Build requests with typed headers, typed bodies, and small syntax sugar around `URLQueryItem`, string literals, multipart parts, and `URLSession`.
+
 ```swift
 import Foundation
 import URLRequestComponents
 
-let components = URLRequestComponents(
+struct MessagePayload: Encodable, Sendable {
+    let title: String
+    let body: String
+}
+
+let messageRequest = try URLRequestComponents(
     method: .post,
     scheme: .https,
     host: "api.example.com",
@@ -25,111 +32,84 @@ let components = URLRequestComponents(
     path: "v1/messages",
     fragment: "details",
     queryItems: [
-        URLQueryItem(name: "locale", value: "en")
+        URLQueryItem(name: "locale", value: "en"),
+        URLQueryItem(
+            name: "redirect",
+            url: URL(string: "myapp://tracks/42?source=share")!
+        )
     ],
     headers: [
         .accept(.json),
         .authorization("Bearer token")
     ],
-    body: try HTTPBody.json(Payload(
-        title: "Hello",
-        body: "World"
-    ))
-)
+    body: try .json(MessagePayload(title: "Hello", body: "World"))
+).asURLRequest()
 
-let request = try components.asURLRequest()
-print(request.url?.absoluteString ?? "")
-// https://api.example.com:8443/v1/messages?locale=en#details
-
-struct Payload: Encodable, Sendable {
-    let title: String
-    let body: String
-}
+print(messageRequest.httpMethod ?? "")
+// POST
+print(messageRequest.value(forHTTPHeaderField: "Content-Type") ?? "")
+// application/json
 ```
-
-## Query Helpers
 
 ```swift
 import Foundation
 import URLRequestComponents
 
-let deepLink = URL(string: "https://example.com/hello world?tag=swift")!
-let item = URLQueryItem(name: "redirect", url: deepLink)
-
-print(item.value ?? "")
-// https://example.com/hello%20world?tag=swift
-```
-
-## Body Helpers
-
-```swift
-import Foundation
-import URLRequestComponents
-
-let formBody = HTTPBody.formURLEncoded(
-    items: URLQueryItem(name: "query", value: "Taylor Swift"),
-    URLQueryItem(name: "limit", value: "10")
-)
-
-let request = try URLRequestComponents(
+let searchRequest = try URLRequestComponents(
     method: .post,
     scheme: .https,
     host: "api.example.com",
     path: "search",
-    body: formBody
+    headers: [.accept(.json)],
+    body: .formURLEncoded(
+        items: URLQueryItem(name: "query", value: "Taylor Swift"),
+        URLQueryItem(name: "limit", value: "10")
+    )
 ).asURLRequest()
 
-print(request.value(forHTTPHeaderField: "Content-Type") ?? "")
-// application/x-www-form-urlencoded
-```
+let pingRequest = try URLRequestComponents(
+    method: .post,
+    scheme: .https,
+    host: "api.example.com",
+    path: "ping",
+    body: "alive"
+).asURLRequest()
 
-## Multipart Body
+print(searchRequest.value(forHTTPHeaderField: "Content-Type") ?? "")
+// application/x-www-form-urlencoded
+print(String(data: pingRequest.httpBody ?? Data(), encoding: .utf8) ?? "")
+// alive
+```
 
 ```swift
 import Foundation
 import URLRequestComponents
 
-let body = HTTPBody.multipart(
-    [
-        .formField(name: "title", value: "Track Finder"),
-        .file(
-            name: "cover",
-            filename: "cover.png",
-            contentType: .custom("image/png"),
-            data: imageData
-        )
-    ]
-)
-
-let request = try URLRequestComponents(
+let uploadRequest = try URLRequestComponents(
     method: .post,
     scheme: .https,
     host: "api.example.com",
     path: "upload",
-    body: body
+    body: .multipart([
+        .formField(name: "title", value: "Cover Art"),
+        .file(name: "cover", fileURL: coverURL)
+    ])
 ).asURLRequest()
 
-print(request.value(forHTTPHeaderField: "Content-Type") ?? "")
-// multipart/form-data; boundary=...
-```
-
-## URLSession Convenience
-
-```swift
-import Foundation
-import URLRequestComponents
-
-let components = URLRequestComponents(
+let tracksRequest = URLRequestComponents(
     method: .get,
     scheme: .https,
     host: "api.example.com",
     path: "v1/tracks"
 )
 
-let (data, response) = try await URLSession.shared.data(request: components)
+let (data, response) = try await URLSession.shared.data(request: tracksRequest)
+print(uploadRequest.value(forHTTPHeaderField: "Content-Type") ?? "")
+// multipart/form-data; boundary=...
 print(response.statusCode)
 print(data.count)
 ```
+
 ## Installation
 
 Add the package to your `Package.swift` dependencies:
