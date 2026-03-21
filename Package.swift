@@ -20,13 +20,15 @@ let package = Package(
     targets: [
         .target(
             name: "URLRequestComponents",
+            path: "Sources",
             swiftSettings: [
                 .enableUpcomingFeature("NonisolatedNonsendingByDefault")
             ]
         ),
         .testTarget(
             name: "URLRequestComponentsTests",
-            dependencies: ["URLRequestComponents"]
+            dependencies: ["URLRequestComponents"],
+            path: "Tests"
         )
     ]
 )
